@@ -35,6 +35,7 @@
 #include "server.h"
 #include "panel.h"
 #include "window.h"
+#include "tooltip.h"
 
 GSList *icons;
 
@@ -607,10 +608,17 @@ gboolean reject_icon(Window win)
 
 gboolean add_icon(Window win)
 {
+    // Never dock the root window or a window of tint2 itself (a panel, the tray selection window, the tooltip,
+    // the parent of a docked icon): we would replace our own event mask on it, then unmap it in remove_icon()
+    if (win == server.root_win || win == net_sel_win || win == g_tooltip.window || get_panel(win)) {
+        fprintf(stderr, RED "tint2: systray: refusing to dock window %lu, it is not a tray icon" RESET "\n", win);
+        return FALSE;
+    }
+
     // Avoid duplicates
     for (GSList *l = systray.list_icons; l; l = l->next) {
         TrayWindow *other = (TrayWindow *)l->data;
-        if (other->win == win) {
+        if (other->win == win || other->parent == win) {
             return FALSE;
         }
     }
