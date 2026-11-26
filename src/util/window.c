@@ -40,6 +40,7 @@
 #include "server.h"
 #include "panel.h"
 #include "taskbar.h"
+#include "test.h"
 
 void activate_window(Window win)
 {
@@ -277,18 +278,30 @@ gboolean window_is_active(Window win)
     return (win == get_property32(server.root_win, server.atom._NET_ACTIVE_WINDOW, XA_WINDOW));
 }
 
+// Reads the _NET_WM_ICON entry header at pos. Returns FALSE if the entry is malformed:
+// a zero size, or more pixels than are left in the property.
+static gboolean get_icon_entry(gulong *data, int pos, int num, int *w, int *h)
+{
+    if (num - pos <= 2)
+        return FALSE;
+    unsigned long width = data[pos];
+    unsigned long height = data[pos + 1];
+    unsigned long available = (unsigned long)(num - pos - 2);
+    if (width == 0 || height == 0 || width > available || height > available / width)
+        return FALSE;
+    *w = (int)width;
+    *h = (int)height;
+    return TRUE;
+}
+
 int get_icon_count(gulong *data, int num)
 {
     int count, pos, w, h;
 
     count = 0;
     pos = 0;
-    while (pos + 2 < num) {
-        w = data[pos++];
-        h = data[pos++];
-        pos += w * h;
-        if (pos > num || w <= 0 || h <= 0)
-            break;
+    while (get_icon_entry(data, pos, num, &w, &h)) {
+        pos += 2 + w * h;
         count++;
     }
 
@@ -300,48 +313,63 @@ gulong *get_best_icon(gulong *data, int icon_count, int num, int *iw, int *ih, i
     if (icon_count < 1 || num < 1)
         return NULL;
 
-    int width[icon_count], height[icon_count], pos, i, w, h;
-    gulong *icon_data[icon_count];
-
-    /* List up icons */
-    pos = 0;
-    i = icon_count;
-    while (i--) {
-        w = data[pos++];
-        h = data[pos++];
-        if (pos + w * h > num)
-            break;
-
-        width[i] = w;
-        height[i] = h;
-        icon_data[i] = &data[pos];
-
-        pos += w * h;
-    }
-
-    /* Try to find exact size */
-    int icon_num = -1;
-    for (i = 0; i < icon_count; i++) {
-        if (width[i] == best_icon_size) {
-            icon_num = i;
-            break;
+    // Prefer the last icon with exactly the wanted width, else the last of the widest
+    gulong *exact = NULL, *widest = NULL;
+    int exact_w = 0, exact_h = 0, widest_w = 0, widest_h = 0;
+    int pos = 0, w, h;
+    for (int i = 0; i < icon_count && get_icon_entry(data, pos, num, &w, &h); i++) {
+        gulong *pixels = &data[pos + 2];
+        if (w == best_icon_size) {
+            exact = pixels;
+            exact_w = w;
+            exact_h = h;
         }
-    }
-
-    /* Take the biggest or whatever */
-    if (icon_num < 0) {
-        int highest = 0;
-        for (i = 0; i < icon_count; i++) {
-            if (width[i] > highest) {
-                icon_num = i;
-                highest = width[i];
-            }
+        if (w >= widest_w) {
+            widest = pixels;
+            widest_w = w;
+            widest_h = h;
         }
+        pos += 2 + w * h;
     }
 
-    *iw = width[icon_num];
-    *ih = height[icon_num];
-    return icon_data[icon_num];
+    if (exact) {
+        *iw = exact_w;
+        *ih = exact_h;
+        return exact;
+    }
+    if (widest) {
+        *iw = widest_w;
+        *ih = widest_h;
+    }
+    return widest;
+}
+
+TEST(get_icon_count_malformed)
+{
+    // a valid 1x1 icon, then a header whose w*h wraps a 32-bit int
+    gulong wrap[] = {1, 1, 0xff, 8, 536870787, 0, 0, 0};
+    ASSERT_EQUAL(get_icon_count(wrap, 8), 1);
+    gulong square[] = {46341, 46341, 0, 0};
+    ASSERT_EQUAL(get_icon_count(square, 4), 0);
+    // more pixels claimed than present
+    gulong short_icon[] = {2, 2, 0, 0, 0};
+    ASSERT_EQUAL(get_icon_count(short_icon, 5), 0);
+    gulong zero[] = {0, 5, 0};
+    ASSERT_EQUAL(get_icon_count(zero, 3), 0);
+}
+
+TEST(get_best_icon_picks_size)
+{
+    gulong data[] = {1, 1, 0xa, 2, 1, 0xb, 0xc, 1, 2, 0xd, 0xe};
+    int count = get_icon_count(data, 11);
+    ASSERT_EQUAL(count, 3);
+    int w = 0, h = 0;
+    // exact width: the last icon of width 1 wins
+    ASSERT_EQUAL(get_best_icon(data, count, 11, &w, &h, 1), &data[9]);
+    ASSERT_EQUAL(h, 2);
+    // no exact match: the widest
+    ASSERT_EQUAL(get_best_icon(data, count, 11, &w, &h, 16), &data[5]);
+    ASSERT_EQUAL(w, 2);
 }
 
 // Thanks zcodes!
