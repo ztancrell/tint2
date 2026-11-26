@@ -240,14 +240,25 @@ void *server_get_property(Window win, Atom at, Atom type, int *num_results)
                                     &bafter_ret,
                                     &prop_value);
 
+    if (num_results)
+        *num_results = 0;
+
+    if (result != Success || !prop_value)
+        return NULL;
+
+    // Callers read string types as char arrays and every other type as long arrays,
+    // so a property set with any other format would be read past its end
+    int format_expected = (type == XA_STRING || type == server.atom.UTF8_STRING) ? 8 : 32;
+    if (format_ret != format_expected) {
+        XFree(prop_value);
+        return NULL;
+    }
+
     // Send fill_color resultcount
     if (num_results)
         *num_results = (int)nitems_ret;
 
-    if (result == Success && prop_value)
-        return prop_value;
-    else
-        return NULL;
+    return prop_value;
 }
 
 void get_root_pixmap()
