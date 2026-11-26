@@ -374,6 +374,9 @@ void handle_dnd_selection_notify(XSelectionEvent *e)
 
                 // https://standards.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html#exec-variables
                 GString *cmd = g_string_new(dnd_launcher_icon->cmd);
+                // The dropped file names, each quoted as one shell word (the command runs through sh -c)
+                GString *files = g_string_new("");
+                gboolean single_file = !strstr(cmd->str, "%F") && strstr(cmd->str, "%f");
 
                 const char *atom_name = GetAtomName(server.display, prop.type);
                 if (strcasecmp(atom_name, "STRING") == 0 || strcasecmp(atom_name, "text/uri-list") == 0) {
@@ -394,44 +397,34 @@ void handle_dnd_selection_notify(XSelectionEvent *e)
                             tint2_g_string_replace(url, "file://", "");
                             // Some programs put duplicates in the list, we remove them
                             if (strcmp(url->str, prev_url->str) != 0) {
-                                if (strstr(cmd->str, "%F")) {
-                                    GString *piece = g_string_new("");
-                                    g_string_append(piece, " \"");
-                                    g_string_append(piece, url->str);
-                                    g_string_append(piece, "\"");
-                                    g_string_append(piece, " %F");
-                                    tint2_g_string_replace(cmd, "%F", piece->str);
-                                    g_string_free(piece, TRUE);
-                                } else if (strstr(cmd->str, "%f")) {
-                                    GString *piece = g_string_new("");
-                                    g_string_append(piece, " \"");
-                                    g_string_append(piece, url->str);
-                                    g_string_append(piece, "\"");
-                                    tint2_g_string_replace(cmd, "%f", piece->str);
-                                    g_string_free(piece, TRUE);
+                                char *quoted = g_shell_quote(url->str);
+                                g_string_append(files, " ");
+                                g_string_append(files, quoted);
+                                g_free(quoted);
+                                if (single_file)
                                     break;
-                                } else {
-                                    g_string_append(cmd, " \"");
-                                    g_string_append(cmd, url->str);
-                                    g_string_append(cmd, "\"");
-                                }
                             }
                             g_string_assign(prev_url, url->str);
                             g_string_assign(url, "");
                         } else if (c == '\r') {
                             // Nothing to do
                         } else {
-                            if (c == '`' || c == '$' || c == '\\') {
-                                g_string_append(url, "\\");
-                            }
                             g_string_append_c(url, c);
                         }
                     }
                     g_string_free(url, TRUE);
                     g_string_free(prev_url, TRUE);
                 }
-                tint2_g_string_replace(cmd, "%F", "");
-                tint2_g_string_replace(cmd, "%f", "");
+                // Insert the file names last, so a %F or %f inside a file name is not substituted again
+                if (strstr(cmd->str, "%F")) {
+                    tint2_g_string_replace(cmd, "%f", "");
+                    tint2_g_string_replace(cmd, "%F", files->str);
+                } else if (single_file) {
+                    tint2_g_string_replace(cmd, "%f", files->str);
+                } else {
+                    g_string_append(cmd, files->str);
+                }
+                g_string_free(files, TRUE);
                 if (debug_dnd)
                     fprintf(stderr, "tint2: DnD %s:%d: Running command: %s\n", __FILE__, __LINE__, cmd->str);
                 tint_exec(cmd->str,
