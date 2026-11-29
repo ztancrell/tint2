@@ -86,7 +86,7 @@ int xsettings_setting_equal(XSettingsSetting *setting_a, XSettingsSetting *setti
 
 void xsettings_list_free(XSettingsList *list);
 XSettingsList *xsettings_list_copy(XSettingsList *list);
-XSettingsResult xsettings_list_insert(XSettingsList **list, XSettingsSetting *setting);
+XSettingsResult xsettings_list_sort(XSettingsList **list, XSettingsSetting **duplicate);
 XSettingsSetting *xsettings_list_lookup(XSettingsList *list, const char *name);
 XSettingsResult xsettings_list_delete(XSettingsList **list, const char *name);
 

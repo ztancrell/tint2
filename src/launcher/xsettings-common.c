@@ -161,38 +161,63 @@ void xsettings_list_free(XSettingsList *list)
     }
 }
 
-XSettingsResult xsettings_list_insert(XSettingsList **list, XSettingsSetting *setting)
+static XSettingsList *xsettings_list_merge(XSettingsList *a, XSettingsList *b)
 {
-    XSettingsList *node;
+    XSettingsList head;
+    XSettingsList *tail = &head;
+
+    while (a && b) {
+        if (strcmp(b->setting->name, a->setting->name) < 0) {
+            tail->next = b;
+            b = b->next;
+        } else {
+            tail->next = a;
+            a = a->next;
+        }
+        tail = tail->next;
+    }
+    tail->next = a ? a : b;
+
+    return head.next;
+}
+
+static XSettingsList *xsettings_list_merge_sort(XSettingsList *list)
+{
+    XSettingsList *slow;
+    XSettingsList *fast;
+    XSettingsList *half;
+
+    if (!list || !list->next)
+        return list;
+
+    slow = list;
+    fast = list->next;
+    while (fast && fast->next) {
+        slow = slow->next;
+        fast = fast->next->next;
+    }
+    half = slow->next;
+    slow->next = NULL;
+
+    return xsettings_list_merge(xsettings_list_merge_sort(list), xsettings_list_merge_sort(half));
+}
+
+/* Sorts the list by name in O(n log n). On two equal names, returns
+ * XSETTINGS_DUPLICATE_ENTRY and sets *duplicate to the second one;
+ * the list stays sorted and owns all its settings either way. */
+XSettingsResult xsettings_list_sort(XSettingsList **list, XSettingsSetting **duplicate)
+{
     XSettingsList *iter;
-    XSettingsList *last = NULL;
 
-    node = calloc(1, sizeof *node);
-    if (!node)
-        return XSETTINGS_NO_MEM;
-    node->setting = setting;
+    *list = xsettings_list_merge_sort(*list);
 
-    iter = *list;
-    while (iter) {
-        int cmp = strcmp(setting->name, iter->setting->name);
-
-        if (cmp < 0)
-            break;
-        else if (cmp == 0) {
-            free(node);
+    for (iter = *list; iter && iter->next; iter = iter->next) {
+        if (strcmp(iter->setting->name, iter->next->setting->name) == 0) {
+            if (duplicate)
+                *duplicate = iter->next->setting;
             return XSETTINGS_DUPLICATE_ENTRY;
         }
-
-        last = iter;
-        iter = iter->next;
     }
-
-    if (last)
-        last->next = node;
-    else
-        *list = node;
-
-    node->next = iter;
 
     return XSETTINGS_SUCCESS;
 }

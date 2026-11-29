@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <X11/Xlib.h>
 #include <X11/Xmd.h> /* For CARD16 */
@@ -32,6 +33,7 @@
 #include "server.h"
 #include "panel.h"
 #include "launcher.h"
+#include "test.h"
 
 struct _XSettingsClient {
     Display *display;
@@ -178,6 +180,9 @@ static XSettingsList *parse_settings(unsigned char *data, size_t len)
     XSettingsBuffer buffer;
     XSettingsResult result = XSETTINGS_SUCCESS;
     XSettingsList *settings = NULL;
+    XSettingsList **tail = &settings;
+    XSettingsList *node;
+    XSettingsSetting *duplicate = NULL;
     CARD32 serial;
     CARD32 n_entries;
     CARD32 i;
@@ -303,12 +308,21 @@ static XSettingsList *parse_settings(unsigned char *data, size_t len)
 
         setting->type = type;
 
-        result = xsettings_list_insert(&settings, setting);
-        if (result != XSETTINGS_SUCCESS)
+        /* Append in O(1) and sort once below: a sorted insert per entry
+         * rescans the list, O(n^2) for a client-sized n_entries. */
+        node = calloc(1, sizeof *node);
+        if (!node) {
+            result = XSETTINGS_NO_MEM;
             goto out;
+        }
+        node->setting = setting;
+        *tail = node;
+        tail = &node->next;
 
         setting = NULL;
     }
+
+    result = xsettings_list_sort(&settings, &duplicate);
 
 out:
 
@@ -321,7 +335,7 @@ out:
             fprintf(stderr, "tint2: Invalid XSETTINGS property (read off end)\n");
             break;
         case XSETTINGS_DUPLICATE_ENTRY:
-            fprintf(stderr, "tint2: Duplicate XSETTINGS entry for '%s'\n", setting->name);
+            fprintf(stderr, "tint2: Duplicate XSETTINGS entry for '%s'\n", duplicate->name);
         case XSETTINGS_FAILED:
         case XSETTINGS_SUCCESS:
         case XSETTINGS_NO_ENTRY:
@@ -477,4 +491,107 @@ Bool xsettings_client_process_event(XSettingsClient *client, XEvent *xev)
     }
 
     return False;
+}
+
+static size_t test_put_card32(unsigned char *p, CARD32 v)
+{
+    memcpy(p, &v, 4);
+    return 4;
+}
+
+// An XSETTINGS property header in local byte order, with n_entries entries to follow
+static size_t test_put_header(unsigned char *p, CARD32 n_entries)
+{
+    memset(p, 0, 4);
+    p[0] = xsettings_byte_order();
+    test_put_card32(p + 4, 0);
+    test_put_card32(p + 8, n_entries);
+    return 12;
+}
+
+// One integer setting; name must be at most 8 bytes
+static size_t test_put_int(unsigned char *p, const char *name, int value)
+{
+    CARD16 name_len = strlen(name);
+    memset(p, 0, 20);
+    p[0] = XSETTINGS_TYPE_INT;
+    memcpy(p + 2, &name_len, 2);
+    memcpy(p + 4, name, name_len);
+    test_put_card32(p + 12, 0);
+    test_put_card32(p + 16, (CARD32)value);
+    return 20;
+}
+
+static bool test_list_sorted(XSettingsList *list, int *count)
+{
+    *count = 0;
+    for (; list; list = list->next) {
+        (*count)++;
+        if (list->next && strcmp(list->setting->name, list->next->setting->name) >= 0)
+            return false;
+    }
+    return true;
+}
+
+TEST(xsettings_parse_sorts)
+{
+    unsigned char data[12 + 3 * 20];
+    size_t len = test_put_header(data, 3);
+    len += test_put_int(data + len, "Net/c", 3);
+    len += test_put_int(data + len, "Net/a", 1);
+    len += test_put_int(data + len, "Net/b", 2);
+    XSettingsList *list = parse_settings(data, len);
+    ASSERT_NON_NULL(list);
+    int count = 0;
+    bool sorted = test_list_sorted(list, &count);
+    int first = list->setting->data.v_int;
+    xsettings_list_free(list);
+    ASSERT_TRUE(sorted);
+    ASSERT_EQUAL(count, 3);
+    ASSERT_EQUAL(first, 1);
+}
+
+TEST(xsettings_parse_duplicate)
+{
+    unsigned char data[12 + 3 * 20];
+    size_t len = test_put_header(data, 3);
+    len += test_put_int(data + len, "Net/b", 1);
+    len += test_put_int(data + len, "Net/a", 2);
+    len += test_put_int(data + len, "Net/b", 3);
+    ASSERT_NULL(parse_settings(data, len));
+}
+
+TEST(xsettings_parse_empty)
+{
+    unsigned char data[12];
+    size_t len = test_put_header(data, 0);
+    ASSERT_NULL(parse_settings(data, len));
+    // a truncated header is still refused
+    ASSERT_NULL(parse_settings(data, 8));
+}
+
+TEST(xsettings_parse_large)
+{
+    const int n = 100000;
+    unsigned char *data = malloc(12 + (size_t)n * 20);
+    ASSERT_NON_NULL(data);
+    size_t len = test_put_header(data, n);
+    char name[9];
+    for (int i = 0; i < n; i++) {
+        // 7919 is coprime to 100000, so this visits every index once, out of order
+        snprintf(name, sizeof(name), "k%06d", (int)((i * 7919L) % n));
+        len += test_put_int(data + len, name, i);
+    }
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    XSettingsList *list = parse_settings(data, len);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    free(data);
+    double seconds = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+    int count = 0;
+    bool sorted = test_list_sorted(list, &count);
+    xsettings_list_free(list);
+    ASSERT_TRUE(sorted);
+    ASSERT_EQUAL(count, n);
+    ASSERT(seconds < 2.0);
 }
