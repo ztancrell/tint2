@@ -1,0 +1,41 @@
+# Homestead fork only: builds tint2 on Arch as zpt-artix's tint2-homestead PKGBUILD does (same deps and
+# cmake flags). Build only. Runs on push to master (not for docs-only pushes), weekly, and by hand.
+# Upstream's .gitlab-ci.yml never runs on GitHub.
+name: fork-ci
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'doc/**'
+      - 'ChangeLog'
+      - 'AUTHORS'
+  schedule:
+    - cron: '53 3 * * 0'  # Sundays
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  arch:
+    if: github.repository_owner == 'ztancrell'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git cmake gtk3 imlib2 startup-notification
+      - name: Build
+        run: |
+          cmake -B build -S . \
+            -D CMAKE_INSTALL_PREFIX=/usr \
+            -D CMAKE_BUILD_TYPE=RelWithDebInfo \
+            -D CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -D ENABLE_TINT2CONF=OFF
+          cmake --build build -j"$(nproc)"
