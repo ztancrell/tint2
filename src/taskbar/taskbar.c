@@ -514,6 +514,13 @@ void sort_win_list(Window *windows, int count)
     sort_windows = NULL;
 }
 
+static int compare_window_ids(const void *a, const void *b)
+{
+    Window wa = *(const Window *)a;
+    Window wb = *(const Window *)b;
+    return (wa > wb) - (wa < wb);
+}
+
 void taskbar_refresh_tasklist()
 {
     if (!taskbar_enabled)
@@ -523,6 +530,10 @@ void taskbar_refresh_tasklist()
     Window *win = server_get_property(server.root_win, server.atom._NET_CLIENT_LIST, XA_WINDOW, &num_results);
     if (!win)
         return;
+    if (num_results > MAX_TASKS) {
+        fprintf(stderr, "tint2: _NET_CLIENT_LIST has %d windows, using the first %d\n", num_results, MAX_TASKS);
+        num_results = MAX_TASKS;
+    }
     Window *sorted = (Window *)calloc(num_results, sizeof(Window));
     memcpy(sorted, win, num_results * sizeof(Window));
     if (taskbar_task_orderings) {
@@ -530,16 +541,17 @@ void taskbar_refresh_tasklist()
         taskbar_clear_orderings();
     }
 
+    // Remove tasks whose window left the list: one binary search per task, not a scan of the list
+    Window *by_id = (Window *)calloc(num_results, sizeof(Window));
+    memcpy(by_id, win, num_results * sizeof(Window));
+    qsort(by_id, num_results, sizeof(Window), compare_window_ids);
     GList *win_list = g_hash_table_get_keys(win_to_task);
     for (GList *it = win_list; it; it = it->next) {
-        int i;
-        for (i = 0; i < num_results; i++)
-            if (*((Window *)it->data) == sorted[i])
-                break;
-        if (i == num_results)
+        if (!bsearch(it->data, by_id, num_results, sizeof(Window), compare_window_ids))
             taskbar_remove_task(it->data);
     }
     g_list_free(win_list);
+    free(by_id);
 
     // Add any new
     for (int i = 0; i < num_results; i++)

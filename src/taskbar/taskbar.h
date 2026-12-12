@@ -69,6 +69,9 @@ extern Alignment taskbar_alignment;
 // contains to every Task* on each panel a pointer (i.e. GPtrArray.len == server.num_desktops)
 extern GHashTable *win_to_task;
 
+// Upper bound for the _NET_CLIENT_LIST entries turned into tasks (any client can write the list)
+#define MAX_TASKS 4096
+
 extern Task *active_task;
 extern Task *task_drag;
 

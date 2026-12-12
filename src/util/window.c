@@ -73,7 +73,17 @@ gboolean window_is_hidden(Window win)
     Window window, parent;
     int count;
 
-    Atom *at = server_get_property(win, server.atom._NET_WM_STATE, XA_ATOM, &count);
+    // Fetched directly (not via server_get_property) to tell "no property" from "not a window":
+    // a forged _NET_CLIENT_LIST can name ids that are not windows, and those get no task
+    Atom type_ret;
+    int format_ret = 0;
+    unsigned long nitems_ret = 0, bafter_ret = 0;
+    unsigned char *state = NULL;
+    if (XGetWindowProperty(server.display, win, server.atom._NET_WM_STATE, 0, 0x7fffffff, False, XA_ATOM,
+                           &type_ret, &format_ret, &nitems_ret, &bafter_ret, &state) != Success)
+        return TRUE;
+    Atom *at = (Atom *)state;
+    count = (at && format_ret == 32) ? (int)nitems_ret : 0;
     for (int i = 0; i < count; i++) {
         if (at[i] == server.atom._NET_WM_STATE_SKIP_TASKBAR) {
             XFree(at);

@@ -35,6 +35,9 @@
 #include "tooltip.h"
 #include "window.h"
 
+// Largest legacy WM_HINTS icon pixmap read (any client can name a huge one); larger ones give no icon
+#define MAX_LEGACY_ICON_SIZE 256
+
 Timer urgent_timer;
 GSList *urgent_list;
 
@@ -343,9 +346,11 @@ Imlib_Image task_get_icon(Window win, int icon_size)
                 unsigned border_width, bpp;
                 unsigned w, h;
 
-                XGetGeometry(server.display, hints->icon_pixmap, &root, &icon_x, &icon_y, &w, &h, &border_width, &bpp);
-                imlib_context_set_drawable(hints->icon_pixmap);
-                img = imlib_create_image_from_drawable(hints->icon_mask, 0, 0, w, h, 0);
+                if (XGetGeometry(server.display, hints->icon_pixmap, &root, &icon_x, &icon_y, &w, &h, &border_width, &bpp) &&
+                    w > 0 && h > 0 && w <= MAX_LEGACY_ICON_SIZE && h <= MAX_LEGACY_ICON_SIZE) {
+                    imlib_context_set_drawable(hints->icon_pixmap);
+                    img = imlib_create_image_from_drawable(hints->icon_mask, 0, 0, w, h, 0);
+                }
             }
             XFree(hints);
         }
