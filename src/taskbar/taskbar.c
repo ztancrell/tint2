@@ -362,6 +362,17 @@ void init_taskbar_panel(void *p)
     Taskbar *taskbar;
     panel->num_desktops = server.num_desktops;
     panel->taskbar = calloc(server.num_desktops, sizeof(Taskbar));
+    if (!panel->taskbar) {
+        fprintf(stderr, "tint2: out of memory for %d taskbars, using 1 desktop\n", server.num_desktops);
+        server.num_desktops = 1;
+        server.desktop = 0;
+        panel->num_desktops = 1;
+        panel->taskbar = calloc(1, sizeof(Taskbar));
+        if (!panel->taskbar) {
+            fprintf(stderr, "tint2: out of memory\n");
+            exit(1);
+        }
+    }
     for (int j = 0; j < panel->num_desktops; j++) {
         taskbar = &panel->taskbar[j];
         memcpy(&taskbar->area, &panel->g_taskbar.area, sizeof(Area));

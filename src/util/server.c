@@ -458,63 +458,78 @@ void print_monitors()
     }
 }
 
-void server_get_number_of_desktops()
+// Reads the desktop count (or the viewport count) from root properties any client can write,
+// and clamps it to 1..MAX_DESKTOPS so callers can size arrays and index taskbar[desktop] safely.
+// Returns FALSE when the WM has not reported a desktop count yet (the startup wait uses this).
+gboolean server_get_number_of_desktops()
 {
     if (server.viewports) {
         free(server.viewports);
         server.viewports = NULL;
     }
 
-    server.num_desktops = get_property32(server.root_win, server.atom._NET_NUMBER_OF_DESKTOPS, XA_CARDINAL);
-    if (server.num_desktops > 1)
-        return;
+    int reported = get_property32(server.root_win, server.atom._NET_NUMBER_OF_DESKTOPS, XA_CARDINAL);
+    server.num_desktops = CLAMP(reported, 1, MAX_DESKTOPS);
+    if (reported > 1)
+        return TRUE;
 
     int num_results;
     long *work_area_size = server_get_property(server.root_win, server.atom._NET_WORKAREA, XA_CARDINAL, &num_results);
     if (!work_area_size)
-        return;
+        return reported > 0;
     if (num_results < 4) {
         XFree(work_area_size);
-        return;
+        return reported > 0;
     }
-    int work_area_width = work_area_size[0] + work_area_size[2];
-    int work_area_height = work_area_size[1] + work_area_size[3];
+    // 64-bit math: the property values are client-controlled
+    long long work_area_width = (long long)work_area_size[0] + work_area_size[2];
+    long long work_area_height = (long long)work_area_size[1] + work_area_size[3];
     XFree(work_area_size);
 
-    if (work_area_width <= 0 || work_area_height <= 0)
-        return;
+    // An X screen is at most 65535 pixels wide; this also keeps the viewport x/y below in int range
+    if (work_area_width <= 0 || work_area_height <= 0 || work_area_width > 65535 || work_area_height > 65535)
+        return reported > 0;
 
     long *x_screen_size =
         server_get_property(server.root_win, server.atom._NET_DESKTOP_GEOMETRY, XA_CARDINAL, &num_results);
     if (!x_screen_size)
-        return;
+        return reported > 0;
     if (num_results < 2) {
         XFree(x_screen_size);
-        return;
+        return reported > 0;
     }
-    int x_screen_width = x_screen_size[0];
-    int x_screen_height = x_screen_size[1];
+    long long num_cols = MAX(x_screen_size[0] / work_area_width, 1);
+    long long num_rows = MAX(x_screen_size[1] / work_area_height, 1);
     XFree(x_screen_size);
 
-    int num_viewports = MAX(x_screen_width / work_area_width, 1) * MAX(x_screen_height / work_area_height, 1);
+    // Clamp the viewport grid to MAX_DESKTOPS cells
+    num_cols = MIN(num_cols, MAX_DESKTOPS);
+    num_rows = MIN(num_rows, MAX_DESKTOPS / num_cols);
+    int num_viewports = (int)(num_cols * num_rows);
     if (num_viewports <= 1) {
         server.num_desktops = 1;
-        return;
+        return TRUE;
     }
 
     server.viewports = calloc(num_viewports, sizeof(Viewport));
+    if (!server.viewports) {
+        fprintf(stderr, "tint2: out of memory for %d viewports, using 1 desktop\n", num_viewports);
+        server.num_desktops = 1;
+        return TRUE;
+    }
     int k = 0;
-    for (int i = 0; i < MAX(x_screen_height / work_area_height, 1); i++) {
-        for (int j = 0; j < MAX(x_screen_width / work_area_width, 1); j++) {
-            server.viewports[k].x = j * work_area_width;
-            server.viewports[k].y = i * work_area_height;
-            server.viewports[k].width = work_area_width;
-            server.viewports[k].height = work_area_height;
+    for (int i = 0; i < num_rows; i++) {
+        for (int j = 0; j < num_cols; j++) {
+            server.viewports[k].x = j * (int)work_area_width;
+            server.viewports[k].y = i * (int)work_area_height;
+            server.viewports[k].width = (int)work_area_width;
+            server.viewports[k].height = (int)work_area_height;
             k++;
         }
     }
 
     server.num_desktops = num_viewports;
+    return TRUE;
 }
 
 GSList *get_desktop_names()
@@ -618,14 +633,14 @@ void get_desktops()
 {
     // detect number of desktops
     // wait 15s to leave some time for window manager startup
+    gboolean reported = FALSE;
     for (int i = 0; i < 15; i++) {
-        server_get_number_of_desktops();
-        if (server.num_desktops > 0)
+        reported = server_get_number_of_desktops();
+        if (reported)
             break;
         sleep(1);
     }
-    if (server.num_desktops == 0) {
-        server.num_desktops = 1;
+    if (!reported) {
         fprintf(stderr, "tint2: warning : WM doesn't respect NETWM specs. tint2 default to 1 desktop.\n");
     }
 }

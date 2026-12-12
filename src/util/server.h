@@ -20,6 +20,9 @@
 
 extern gboolean primary_monitor_first;
 
+// Upper bound for the desktop and viewport counts read from root properties (any client can write them)
+#define MAX_DESKTOPS 1024
+
 typedef struct Global_atom {
     Atom _XROOTPMAP_ID;
     Atom _XROOTMAP_ID;
@@ -181,7 +184,7 @@ void get_monitors();
 void sort_monitors();
 void print_monitors();
 void get_desktops();
-void server_get_number_of_desktops();
+gboolean server_get_number_of_desktops();
 GSList *get_desktop_names();
 int get_current_desktop();
 void change_desktop(int desktop);

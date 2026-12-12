@@ -136,8 +136,9 @@ int get_window_desktop(Window win)
             server_get_property(server.root_win, server.atom._NET_DESKTOP_GEOMETRY, XA_CARDINAL, &num_results);
         if (!x_screen_size)
             return 0;
-        int x_screen_width = x_screen_size[0];
-        int x_screen_height = x_screen_size[1];
+        // A short property (fewer than 2 items) falls back to the X screen size
+        int x_screen_width = num_results >= 1 ? x_screen_size[0] : DisplayWidth(server.display, server.screen);
+        int x_screen_height = num_results >= 2 ? x_screen_size[1] : DisplayHeight(server.display, server.screen);
         XFree(x_screen_size);
 
         // Wrap
