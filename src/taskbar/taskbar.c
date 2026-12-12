@@ -543,15 +543,22 @@ void taskbar_refresh_tasklist()
 
     // Remove tasks whose window left the list: one binary search per task, not a scan of the list
     Window *by_id = (Window *)calloc(num_results, sizeof(Window));
-    memcpy(by_id, win, num_results * sizeof(Window));
-    qsort(by_id, num_results, sizeof(Window), compare_window_ids);
-    GList *win_list = g_hash_table_get_keys(win_to_task);
-    for (GList *it = win_list; it; it = it->next) {
-        if (!bsearch(it->data, by_id, num_results, sizeof(Window), compare_window_ids))
-            taskbar_remove_task(it->data);
+    if (by_id || num_results == 0) {
+        if (by_id) {
+            memcpy(by_id, win, num_results * sizeof(Window));
+            qsort(by_id, num_results, sizeof(Window), compare_window_ids);
+        }
+        GList *win_list = g_hash_table_get_keys(win_to_task);
+        for (GList *it = win_list; it; it = it->next) {
+            if (!bsearch(it->data, by_id, num_results, sizeof(Window), compare_window_ids))
+                taskbar_remove_task(it->data);
+        }
+        g_list_free(win_list);
+        free(by_id);
+    } else {
+        // Out of memory: keep the current tasks until the next refresh
+        fprintf(stderr, "tint2: out of memory, tasks not removed this refresh\n");
     }
-    g_list_free(win_list);
-    free(by_id);
 
     // Add any new
     for (int i = 0; i < num_results; i++)
