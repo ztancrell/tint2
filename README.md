@@ -1,6 +1,7 @@
 # Latest stable release: 17.0.2
 
-> *AI-assisted*: my changes in this fork. I direct, test and ship; AI helps with the work. [My other projects and their tags](https://github.com/ztancrell)
+> [!NOTE]
+> **AI-assisted fork changes** <sup>[About my tags](https://github.com/ztancrell)</sup>
 
 The final release of tint2 is 17.0.2.
 The code is frozen and no more feature requests are accepted.
